@@ -1171,8 +1171,8 @@ class MRISPlaceSurface:
                         f'{loss.item():>.2e} ({"_".join(func.split("_")[1:])})'
                     n_printed += 1
 
-                 # Store intensity gradient to compute step size
-                 if func == 'cost_intensity' and i == 0:
+                # Store intensity gradient to compute step size
+                if func == 'cost_intensity' and i == 0:
                     g_int = grad.detach().clone()
 
             L_total.backward()
