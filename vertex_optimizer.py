@@ -181,13 +181,20 @@ class MRISPlaceSurface:
                     else pial_dict
                 )
                 """
-                self.borders_dict = BorderStatsGenerator(
-                    T1=self.timage.data, seg=tseg.data, wm=None, lut=lut
-                ).compute_border_stats(gm_lo=30, gm_hi=110, use_modes=True, which=self.surf)
+
+                if targets_fname is None:
+                    self.borders_dict = BorderStatsGenerator(
+                        T1=self.timage.data, seg=tseg.data, wm=None, lut=lut
+                    ).compute_border_stats(gm_lo=30, gm_hi=110, use_modes=True, which=self.surf)
+                    targets = None
+                else:
+                    targets = torch.tensor(
+                        np.loadtxt(targets_fname), dtype=self.timage.data.dtype, device=self.device
+                    )
 
                 if use_ggvf:
                     self.ggvf = GGVF(image, device=device)
-                    self._calculate_target_intensities_ggvf(n_avg_iters=5)
+                    self._calculate_target_intensities_ggvf(n_avg_iters=5, targets=targets)
                 else:
                     self._calculate_target_intensities_FS(n_avg_iters=5)
 
@@ -331,7 +338,7 @@ class MRISPlaceSurface:
             device=self.device
         )
 
-    def _calculate_target_intensities_ggvf(self, max_dist=10., step_factor=1., n_avg_iters=5):
+    def _calculate_target_intensities_ggvf(self, max_dist=6., step_factor=1., n_avg_iters=5, targets=None):
         """
         Calculates target intensities for each vertex by sampling along GGVF profiles to find best 
         location (e.g., gradient minima with valid intensities)
@@ -341,112 +348,126 @@ class MRISPlaceSurface:
         nverts = self.tmesh.nverts
         eps = 1e-5
 
-        step_sz = 0.1 * step_factor * self.timage.voxsize[0]
-        max_dist *= step_factor
-        n_steps = int((max_dist / self.timage.voxsize.min()).ceil().item() / step_sz)
+        if targets is None:
+            step_sz = 0.1 * step_factor * self.timage.voxsize[0]
+            max_dist *= step_factor
+            n_steps = int((max_dist / self.timage.voxsize.min()).ceil().item() / step_sz)
 
-        # Generate points along GGVF field lines
-        n_pts = 2 * n_steps + 1
-        pts = torch.zeros((nverts, n_pts, 3), device=self.device)
-        pts[:, n_steps, :] = self.tmesh.verts.detach().clone()
+            # Generate points along GGVF field lines
+            n_pts = 2 * n_steps + 1
+            pts = torch.zeros((nverts, n_pts, 3), device=self.device)
+            pts[:, n_steps, :] = self.tmesh.verts.detach().clone()
 
-        def build_ggvf_profile(sign=1):
-            R = self.timage.transform_dict['vox2surf']['rotation']
+            def build_ggvf_profile(sign=1):
+                R = self.timage.transform_dict['vox2surf']['rotation']
 
-            # Initialize points
-            x = torch.zeros((n_valid, n_steps + 1, 3)).to(self.device)
-            x[:, 0, :] = self.tmesh.verts[valid].clone()
-            #x_vox = self.timage.transform(x[:, 0, :], geom='surf2vox')
+                # Initialize points
+                x = torch.zeros((n_valid, n_steps + 1, 3)).to(self.device)
+                x[:, 0, :] = self.tmesh.verts[valid].clone()
+                #x_vox = self.timage.transform(x[:, 0, :], geom='surf2vox')
             
-            for n in range(n_steps):
-                # Interpolate GGVF field at verts
-                xn = x[:, n, :]
-                field = self.ggvf.interpolate(xn).transpose(0, 1).to(R.dtype) @ R.T
-                
-                # Update search position
-                x[:, n + 1, :] = (
-                    xn + sign * step_sz * (field / field.norm(dim=-1, keepdim=True).clamp(min=eps))
-                )
-            return x[:, 1:, :]
+                for n in range(n_steps):
+                    # Interpolate GGVF field at verts
+                    xn = x[:, n, :]
+                    field = self.ggvf.interpolate(xn).transpose(0, 1).to(R.dtype) @ R.T
+                    field /= field.norm(dim=-1, keepdim=True).clamp(min=eps)
+                    
+                    # Update search position
+                    x[:, n + 1, :] = xn + sign * step_sz * field
 
-        pts[valid, :n_steps , :] = build_ggvf_profile(sign=1).flip(dims=(1,))
-        pts[valid, (n_steps + 1):, :] = build_ggvf_profile(sign=-1)
+                return x[:, 1:, :]
 
-        # Find points along profiles with valid intensities
-        I = torch.zeros((nverts, n_pts), dtype=self.timage.dtype, device=self.device)
-        I[valid] = self.timage.interpolate(pts[valid])
-        I_ok = (I >= self.borders_dict['border_lo']) & (I <= self.borders_dict['border_hi'])
+            pts[valid, :n_steps , :] = build_ggvf_profile(sign=1).flip(dims=(1,))
+            pts[valid, (n_steps + 1):, :] = build_ggvf_profile(sign=-1)
 
-        # Find local gradient minima along I profiles
-        g = torch.zeros_like(I)
-        g[:, 1:-1] = 0.5 * (I[:, 2:] - I[:, :-2])
-        g_ok = (g < -eps)
+            # Find points along profiles with valid intensities
+            I = torch.zeros((nverts, n_pts), dtype=self.timage.dtype, device=self.device)
+            I[valid] = self.timage.interpolate(pts[valid])
+            I_ok = (I >= self.borders_dict['border_lo']) & (I <= self.borders_dict['border_hi'])
 
-        g_is_minima = torch.nn.functional.pad(
-            (g[:, 1:-1] < g[:, :-2]) & (g[:, 1:-1] < g[:, 2:]),
-            (1, 1), value=0
-        ) & (g.abs() > eps)
+            # Find local gradient minima along I profiles
+            g = torch.zeros_like(I)
+            g[:, 1:-1] = 0.5 * (I[:, 2:] - I[:, :-2])
+            g_ok = (g < -eps)
 
-        # Create 1mm look ahead w/ outside bounds        
-        lookahead_dist = 1.0
-        offset = max(1, int(round(lookahead_dist / step_sz.item())))
-        I_shift = torch.roll(I, shifts=-offset, dims=-1)
-        valid_shift = torch.zeros_like(I, dtype=torch.bool)
-        valid_shift[:, :-offset] = True
+            g_is_minima = torch.nn.functional.pad(
+                (g[:, 1:-1] < g[:, :-2]) & (g[:, 1:-1] < g[:, 2:]),
+                (1, 1), value=0
+            ) & (g.abs() > eps)
 
-        lookahead_ok = (
-            valid_shift
-            & (I_shift >= self.borders_dict['outside_lo'])
-            & (I_shift <= torch.as_tensor(
-                [self.borders_dict['border_hi'], self.borders_dict['outside_hi']]
-            ).min())
-        )
+            # Create 1mm look ahead w/ outside bounds        
+            lookahead_dist = 1.0
+            offset = max(1, int(round(lookahead_dist / step_sz.item())))
+            I_shift = torch.roll(I, shifts=-offset, dims=-1)
+            valid_shift = torch.zeros_like(I, dtype=torch.bool)
+            valid_shift[:, :-offset] = True
 
-        # Combine
-        is_local_grad_min = I_ok & g_ok & g_is_minima
-        is_lookahead_candidate = I_ok & g_ok & lookahead_ok
+            lookahead_ok = (
+                valid_shift
+                & (I_shift >= self.borders_dict['outside_lo'])
+                & (I_shift <= torch.as_tensor(
+                    [self.borders_dict['border_hi'], self.borders_dict['outside_hi']]
+                ).min())
+            )
 
-        found_local_grad_min = is_local_grad_min.any(dim=1)
-        found_lookahead_candidate = is_lookahead_candidate.any(dim=1)
-        found = found_local_grad_min | found_lookahead_candidate
+            # Combine
+            is_local_grad_min = I_ok & g_ok & g_is_minima
+            is_lookahead_candidate = I_ok & g_ok & lookahead_ok
+
+            found_local_grad_min = is_local_grad_min.any(dim=1)
+            found_lookahead_candidate = is_lookahead_candidate.any(dim=1)
+            found = found_local_grad_min | found_lookahead_candidate
         
-        target_idxs = torch.where(
-            is_local_grad_min.any(dim=1),
-            torch.where(is_local_grad_min, g, torch.inf).argmin(dim=-1),
-            torch.where(is_lookahead_candidate, I, torch.inf).argmin(dim=1)
-        )
+            target_idxs = torch.where(
+                is_local_grad_min.any(dim=1),
+                torch.where(is_local_grad_min, g, torch.inf).argmin(dim=-1),
+                torch.where(is_lookahead_candidate, I, torch.inf).argmin(dim=1)
+            )
 
-        # If no grad min or valid lookahead candidate, just use intensity/gradients
-        is_any_candidate = I_ok & g_ok
-        found_any_candidate = is_any_candidate.any(dim=1)
+            # If no grad min or valid lookahead candidate, just use intensity/gradients
+            is_any_candidate = I_ok & g_ok
+            found_any_candidate = is_any_candidate.any(dim=1)
         
-        target_idxs = torch.where(
-            found, target_idxs, (n_pts - 1) - is_any_candidate.int().flip(dims=(-1,)).argmax(dim=-1)
-        )
-        found = found | found_any_candidate
+            target_idxs = torch.where(
+                found,
+                target_idxs,
+                (n_pts - 1) - is_any_candidate.int().flip(dims=(-1,)).argmax(dim=-1)
+            )
+            found = found | found_any_candidate
 
-        # Get target intensities/positions
-        self.target_intensities = torch.zeros((nverts,), dtype=I.dtype, device=self.device)
-        self.target_intensities[found] = I[found, target_idxs[found]]
+            # Get target intensities/positions
+            self.target_intensities = torch.zeros((nverts,), dtype=I.dtype, device=self.device)
+            self.target_intensities[found] = I[found, target_idxs[found]]
 
-        self.target_pts = self.tmesh.verts.clone()
-        self.target_pts[found] = pts[found, target_idxs[found]]
+            self.target_pts = self.tmesh.verts.clone()
+            self.target_pts[found] = pts[found, target_idxs[found]]
 
-        """
-        target_mesh = self.mesh.copy()
-        target_mesh.vertices = self.target_pts.detach().cpu()
-        fname = f'target_pts_{self.surf}_ggvf'
-        print(fname)
-        target_mesh.save(fname)
-        """
+            self.has_valid_intensity = found & valid
+            
+            """
+            target_mesh = self.mesh.copy()
+            target_mesh.vertices = self.target_pts.detach().cpu()
+            fdir = 'data/OASIS.0015/0015_m00/surf/'
+            fname = f'{fdir}/target_pts.ggvf.lh.pial'
+            print(fname)
+            target_mesh.save(fname)
+            breakpoint()
+            """
+
+        else:
+            # Take intensity targets from input
+            self.has_valid_intensity = valid
+            self.target_intensities = torch.zeros(
+                (nverts,), dtype=self.timage.data.dtype, device=self.device
+            )
+            self.target_intensities[valid] = targets[valid]
 
         # Average values across neighbors
-        self.has_valid_intensity = found & valid
         self.target_intensities = self.tmesh.smooth_over_neighbors(
             self.target_intensities.squeeze(), mask=self.has_valid_intensity,
             N_avgs=n_avg_iters, n_hops=1, signed=False, remove_outliers=True
         )
-        
+            
     def _calculate_target_intensities_FS(self, max_dist=10., n_avg_iters=0, step_factor=1.):
         """
         This is doing what MRISComputeBorderValues_new() does
@@ -1198,8 +1219,6 @@ class MRISPlaceSurface:
                     loss_str = f'{L_total.item():>.2e} = ' + loss_str
                 print('Loss =', loss_str)
                 print(f'  median disp {v.norm(dim=-1)[~self.rip_verts_flag].median():.3f} mm')
-
-
             
         # Update input surfa mesh
         self.mesh.vertices = self.tmesh.verts.detach().cpu()
