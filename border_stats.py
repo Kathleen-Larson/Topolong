@@ -97,7 +97,7 @@ class BorderStatsGenerator:
         # Get adjacent boundary voxels
         white_border = torch.logical_and(
             utils.apply_convolution(wm_mask, dilate_filter) > 0,
-            utils.apply_convolution(gm_mask, dilate_filter) > 0
+            utils.apply_convolution(not_wm_mask, dilate_filter) > 0
         ).to(torch.int)
 
         wm_white = wm_mask * white_border
