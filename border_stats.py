@@ -75,12 +75,7 @@ class BorderStatsGenerator:
         Create masks of tissue borders
         """
         # Set up dilation filter
-        structuring_element = torch.zeros((3,) * 3, dtype=torch.int)
-        structuring_element[
-            torch.tensor([1, 1, 2, 0, 1, 1, 1]),
-            torch.tensor([1, 1, 1, 1, 1, 0, 2]),
-            torch.tensor([1, 2, 1, 1, 0, 1, 1])
-        ] = 1.
+        structuring_element = torch.ones((3,) * 3, dtype=torch.int)
         dilate_filter = utils.init_convolution(
             in_shape=self.seg.unsqueeze(dim=0).unsqueeze(dim=0).shape,
             out_shape=self.seg.unsqueeze(dim=0).unsqueeze(dim=0).shape,
@@ -94,6 +89,8 @@ class BorderStatsGenerator:
 
         # Tissue masks
         wm_mask = torch.isin(self.seg, self.wm_labels).to(self.seg.dtype)
+        not_wm_mask = 1 - wm_mask
+        
         gm_mask = torch.isin(self.seg, self.gm_labels).to(self.seg.dtype)
         csf_mask = torch.where(self.seg == 0, 1, 0).to(self.seg.dtype)
         
@@ -104,7 +101,7 @@ class BorderStatsGenerator:
         ).to(torch.int)
 
         wm_white = wm_mask * white_border
-        gm_white = gm_mask * white_border
+        gm_white = not_wm_mask * white_border
         
         pial_border = torch.logical_and(
             utils.apply_convolution(gm_mask, dilate_filter) > 0,
