@@ -160,28 +160,6 @@ class MRISPlaceSurface:
             """
 
             with torch.no_grad():
-                """
-                white_dict = {
-                    'border_hi': 110.363342,
-                    'border_lo': 61.000000,
-                    'outside_hi': 110.363342,
-                    'outside_lo': 48.894100,
-                    'inside_hi': 120.000000
-                }
-                pial_dict = {
-                    'border_hi': 48.894100,
-                    'border_lo': 24.682297,
-                    'outside_hi': 42.841148,
-                    'outside_lo': 10.000000,
-                    'inside_hi': 91.636658
-                }
-                self.borders_dict = (
-                    borders_dict if borders_dict is not None
-                    else white_dict if surf == 'white'
-                    else pial_dict
-                )
-                """
-
                 if targets_fname is None:
                     self.borders_dict = BorderStatsGenerator(
                         T1=self.timage.data, seg=tseg.data, wm=None, lut=lut
@@ -338,7 +316,7 @@ class MRISPlaceSurface:
             device=self.device
         )
 
-    def _calculate_target_intensities_ggvf(self, max_dist=6., step_factor=1., n_avg_iters=5, targets=None):
+    def _calculate_target_intensities_ggvf(self, max_dist=10., step_factor=1., n_avg_iters=5, targets=None):
         """
         Calculates target intensities for each vertex by sampling along GGVF profiles to find best 
         location (e.g., gradient minima with valid intensities)
@@ -385,9 +363,18 @@ class MRISPlaceSurface:
             I[valid] = self.timage.interpolate(pts[valid])
             I_ok = (I >= self.borders_dict['border_lo']) & (I <= self.borders_dict['border_hi'])
 
-            # Find local gradient minima along I profiles
+            # Smooth gradient and find local minima along I profiles
+            sigma_mm = 1.0
+            s = sigma_mm / step_sz.item()
+            r = int(3 * s)
+            k = torch.exp(-0.5 * (torch.arange(-r, r + 1, device=self.device, dtype=I.dtype) / s) ** 2)
+            k /= k.sum()
+            I_s = torch.nn.functional.conv1d(
+                torch.nn.functional.pad(I.unsqueeze(dim=1), (r, r), mode='replicate'), k.view(1, 1, -1)
+            ).squeeze(dim=1)
+
             g = torch.zeros_like(I)
-            g[:, 1:-1] = 0.5 * (I[:, 2:] - I[:, :-2])
+            g[:, 1:-1] = 0.5 * (I_s[:, 2:] - I_s[:, :-2])
             g_ok = (g < -eps)
 
             g_is_minima = torch.nn.functional.pad(
@@ -395,6 +382,18 @@ class MRISPlaceSurface:
                 (1, 1), value=0
             ) & (g.abs() > eps)
 
+            # Search window around vertex
+            in_ok = (g_ok & (I <= self.borders_dict['border_hi']))[:, :(n_steps + 1)].flip(dims=(-1,))
+            in_steps = torch.cumprod(in_ok.to(torch.int8), dim=-1).sum(dim=-1)
+            out_ok = (g_ok & (I >= self.borders_dict['border_lo']))[:, n_steps:]
+            out_steps = torch.cumprod(out_ok.to(torch.int8), dim=-1).sum(dim=-1)
+
+            idxs = torch.arange(n_pts, device=self.device)
+            in_window = (
+                (idxs >= (n_steps + 1 - in_steps).unsqueeze(dim=1))
+                & (idxs <= (n_steps - 1 + out_steps).unsqueeze(dim=1))
+            )            
+            
             # Create 1mm look ahead w/ outside bounds        
             lookahead_dist = 1.0
             offset = max(1, int(round(lookahead_dist / step_sz.item())))
@@ -411,8 +410,8 @@ class MRISPlaceSurface:
             )
 
             # Combine
-            is_local_grad_min = I_ok & g_ok & g_is_minima
-            is_lookahead_candidate = I_ok & g_ok & lookahead_ok
+            is_local_grad_min = I_ok & g_ok & g_is_minima & in_window
+            is_lookahead_candidate = I_ok & g_ok & lookahead_ok & in_window
 
             found_local_grad_min = is_local_grad_min.any(dim=1)
             found_lookahead_candidate = is_lookahead_candidate.any(dim=1)
@@ -425,7 +424,7 @@ class MRISPlaceSurface:
             )
 
             # If no grad min or valid lookahead candidate, just use intensity/gradients
-            is_any_candidate = I_ok & g_ok
+            is_any_candidate = I_ok & g_ok & in_window
             found_any_candidate = is_any_candidate.any(dim=1)
         
             target_idxs = torch.where(
@@ -443,11 +442,11 @@ class MRISPlaceSurface:
             self.target_pts[found] = pts[found, target_idxs[found]]
 
             self.has_valid_intensity = found & valid
-            
+
             """
             target_mesh = self.mesh.copy()
             target_mesh.vertices = self.target_pts.detach().cpu()
-            fdir = 'data/OASIS.0015/0015_m00/surf/'
+            fdir = 'data/synth.fsm010/synth.fsm010.noatrophy/surf'
             fname = f'{fdir}/target_pts.ggvf.lh.pial'
             print(fname)
             target_mesh.save(fname)
