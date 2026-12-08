@@ -162,7 +162,7 @@ class MRISPlaceSurface:
             with torch.no_grad():
                 if targets_fname is None:
                     self.borders_dict = BorderStatsGenerator(
-                        T1=self.timage.data, seg=tseg.data, wm=None, lut=lut
+                        T1=self.timage, seg=tseg, wm=wm, lut=lut, tmesh=self.tmesh
                     ).compute_border_stats(gm_lo=30, gm_hi=110, use_modes=True, which=self.surf)
                     targets = None
                 else:

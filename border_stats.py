@@ -16,7 +16,8 @@ class BorderStatsGenerator:
             self,
             T1,                 # T1 image
             seg,                # Label map image to define borders
-            wm=None,            # WM image (probably will remove later)
+            tmesh=None,         # Input tensor mesh (if use_modes=True)
+            wm=None,            # WM image
             lut=None,           # Lookup table for values in seg
             hemi='lh',          # hemisphere (lh or rh)
             csf_min=10.,        # Min value for CSF class
@@ -43,9 +44,10 @@ class BorderStatsGenerator:
             'cuda' if device == 'gpu' and torch.cuda.is_available() else 'cpu'
         ) if not isinstance(device, torch.device) else device
 
-        self.T1 = T1.to(self.device)
-        self.wm = wm.to(self.device) if wm is not None else None
-        self.seg = seg.to(self.device)
+        self.T1 = T1
+        self.wm = wm
+        self.seg = seg
+        self.tmesh = tmesh
         
         # Template intensity values
         self.csf_min = csf_min
@@ -88,11 +90,11 @@ class BorderStatsGenerator:
         )
 
         # Tissue masks
-        wm_mask = torch.isin(self.seg, self.wm_labels).to(self.seg.dtype)
+        wm_mask = torch.isin(self.seg.data, self.wm_labels).to(self.seg.data.dtype)
         not_wm_mask = 1 - wm_mask
         
-        gm_mask = torch.isin(self.seg, self.gm_labels).to(self.seg.dtype)
-        csf_mask = torch.where(self.seg == 0, 1, 0).to(self.seg.dtype)
+        gm_mask = torch.isin(self.seg.data, self.gm_labels).to(self.seg.data.dtype)
+        csf_mask = torch.where(self.seg.data == 0, 1, 0).to(self.seg.data.dtype)
         
         # Get adjacent boundary voxels
         white_border = torch.logical_and(
@@ -113,7 +115,6 @@ class BorderStatsGenerator:
 
         return wm_white, gm_white, gm_pial, csf_pial
         
-        
     def compute_border_stats(self, use_modes=True, gm_lo=None, gm_hi=None, which=None):
         """
         A simplified version of the FS AutoDetGMStats::AutoDetStats() function
@@ -124,6 +125,12 @@ class BorderStatsGenerator:
                 '[BorderStatsGenerator.compute_border_stats()] error: must input which="white" or '
                 'which="pial" if using (default is None)'
             )
+
+        # Clip bright WM
+        wm_mask = (
+            self.wm.data >= 5 if self.wm is not None else torch.isin(self.seg.data, self.wm_labels)
+        )
+        T1 = torch.where(wm_mask & (self.T1.data > 110), 110, self.T1.data).to(self.T1.data.dtype)
         
         # Create masks of borders
         gm_lo = self.gm_min if gm_lo is None else gm_lo
@@ -131,24 +138,31 @@ class BorderStatsGenerator:
         
         wm_white, gm_white, gm_pial, csf_pial = self.create_border_masks()
 
-        wm_white[self.T1 < (gm_lo + gm_hi) / 2] = 0
-        gm_white[torch.logical_or(self.T1 < gm_lo, self.T1 > gm_hi)] = 0
+        wm_white[T1.data < (gm_lo + gm_hi) / 2] = 0
+        gm_white[torch.logical_or(T1 < gm_lo, T1 > gm_hi)] = 0
         
         # Compute statistics for gm/wm boundary
-        wm_white_mean = (
-            self.T1[wm_white == 1].mode().values if use_modes
-            else self.T1[wm_white == 1].mean()
-        ).item()
-        wm_white_std = self.T1[wm_white == 1].std().item()
+        wm_vals = T1[wm_white == 1]
+        gm_vals = T1[gm_white == 1]
 
-        gm_white_mean = (
-            self.T1[gm_white == 1].mode().values if use_modes
-            else self.T1[gm_white == 1].mean()
-        ).item()
-        gm_white_std = self.T1[gm_white == 1].std().item()
+        wm_white_mean = wm_vals.mean().item()
+        wm_white_std = wm_vals.std(correction=0).item()
+        gm_white_mean = gm_vals.mean().item()
+        gm_white_std = gm_vals.std(correction=0).item()
+        
+        # Class modes from samples 1mm inside (WM) and 1mm outside (GM) (if use_modes=True)
+        timage = copy.copy(self.timage)
+        timage.data = T1
+        pts = self.tmesh.compute_points_along_normals(N=1, stepsize=1.)
+        vals = timage.interpolate(pts.to(self.device), geom='surf2vox')
 
-        # Thing with the modes and surfaces (not sure this is necessary...)
+        def hist_mode(v):
+            v = v.round()
+            return v[v != 0].mode().values.item()
+        wm_white_mean = hist_mode(vals[:, 0])
+        gm_white_mean = hist_mode(vals[:, 2])
 
+        # Compute thresholds
         wm_white_min = gm_white_mean
         wm_white_max = wm_white_mean + wm_white_std
         gm_white_min = gm_white_mean - gm_white_std
