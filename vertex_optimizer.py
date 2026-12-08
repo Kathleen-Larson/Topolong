@@ -161,7 +161,7 @@ class MRISPlaceSurface:
 
             with torch.no_grad():
                 if targets_fname is None:
-                    wm = TensorImage(sf.load_volume(wm), device=self.device)
+                    wm = wm if wm is None else TensorImage(sf.load_volume(wm), device=self.device)
                     self.borders_dict = BorderStatsGenerator(
                         T1=self.timage, seg=tseg, wm=wm, lut=lut, tmesh=self.tmesh
                     ).compute_border_stats(gm_lo=30, gm_hi=110, use_modes=True, which=self.surf)

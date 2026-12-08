@@ -187,7 +187,7 @@ class BorderStatsGenerator:
         gm_pial_min = sanity_check(gm_pial_min, self.gm_pial_min)
         gm_pial_max = sanity_check(gm_pial_max, self.gm_pial_max)
         gm_max = sanity_check(gm_max, self.gm_max)
-        csf_max = sanity_check(csf_max, self.csf_max, rnd=Fale)
+        csf_max = sanity_check(csf_max, self.csf_max, rnd=False)
 
         # Compile output dictionary
         white_dict = {
