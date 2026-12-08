@@ -148,7 +148,7 @@ class MRISPlaceSurface:
                 utils.fatal('[MRISPlaceSurface] error: must provide label map if using intensity '
                             'loss')
             image = sf.load_volume(image)
-            self.timage = TensorImage(image, device=device)
+            self.timage = TensorImage(image, device=self.device)
 
             # Do masking
             self._generate_surface_mask(tseg, lut)
@@ -161,6 +161,7 @@ class MRISPlaceSurface:
 
             with torch.no_grad():
                 if targets_fname is None:
+                    wm = TensorImage(sf.load_volume(wm), device=self.device)
                     self.borders_dict = BorderStatsGenerator(
                         T1=self.timage, seg=tseg, wm=wm, lut=lut, tmesh=self.tmesh
                     ).compute_border_stats(gm_lo=30, gm_hi=110, use_modes=True, which=self.surf)

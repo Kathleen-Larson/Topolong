@@ -2,6 +2,7 @@ import os, time
 import numpy as np
 import surfa as sf
 import torch
+import copy
 
 import utils
 from tensor_image import TensorImage
@@ -79,8 +80,8 @@ class BorderStatsGenerator:
         # Set up dilation filter
         structuring_element = torch.ones((3,) * 3, dtype=torch.int)
         dilate_filter = utils.init_convolution(
-            in_shape=self.seg.unsqueeze(dim=0).unsqueeze(dim=0).shape,
-            out_shape=self.seg.unsqueeze(dim=0).unsqueeze(dim=0).shape,
+            in_shape=self.seg.data.unsqueeze(dim=0).unsqueeze(dim=0).shape,
+            out_shape=self.seg.data.unsqueeze(dim=0).unsqueeze(dim=0).shape,
             conv_weight_data=structuring_element,
             kernel_size=3,
             stride=1,
@@ -138,7 +139,7 @@ class BorderStatsGenerator:
         
         wm_white, gm_white, gm_pial, csf_pial = self.create_border_masks()
 
-        wm_white[T1.data < (gm_lo + gm_hi) / 2] = 0
+        wm_white[T1 < (gm_lo + gm_hi) / 2] = 0
         gm_white[torch.logical_or(T1 < gm_lo, T1 > gm_hi)] = 0
         
         # Compute statistics for gm/wm boundary
@@ -151,16 +152,18 @@ class BorderStatsGenerator:
         gm_white_std = gm_vals.std(correction=0).item()
         
         # Class modes from samples 1mm inside (WM) and 1mm outside (GM) (if use_modes=True)
-        timage = copy.copy(self.timage)
-        timage.data = T1
-        pts = self.tmesh.compute_points_along_normals(N=1, stepsize=1.)
-        vals = timage.interpolate(pts.to(self.device), geom='surf2vox')
+        if use_modes:
+            T1_use_modes = copy.copy(self.T1)
+            T1_use_modes.data = T1
+            pts = self.tmesh.compute_points_along_normals(N=1, stepsize=1.)
+            vals = T1_use_modes.interpolate(pts.to(self.device), geom='surf2vox')
 
-        def hist_mode(v):
-            v = v.round()
-            return v[v != 0].mode().values.item()
-        wm_white_mean = hist_mode(vals[:, 0])
-        gm_white_mean = hist_mode(vals[:, 2])
+            def hist_mode(v):
+                v = v.round()
+                return v[v != 0].mode().values.item()
+
+            wm_white_mean = hist_mode(vals[:, 0])
+            gm_white_mean = hist_mode(vals[:, 2])
 
         # Compute thresholds
         wm_white_min = gm_white_mean
@@ -173,8 +176,10 @@ class BorderStatsGenerator:
         csf_max = gm_white_mean - max(0.5, self.var_sigma - 1.) * gm_white_std
         
         # Do sanity checks
-        def sanity_check(val, targ):
-            return val if val > self.scale * targ else self.scale * targ
+        def sanity_check(val, targ, rnd=True):
+            return val if val > self.scale * targ else (
+                round(self.scale * targ) if rnd else self.scale * targ
+            )
 
         wm_white_min = sanity_check(wm_white_min, self.wm_white_min)
         wm_white_max = sanity_check(wm_white_max, self.wm_white_max)
@@ -182,7 +187,7 @@ class BorderStatsGenerator:
         gm_pial_min = sanity_check(gm_pial_min, self.gm_pial_min)
         gm_pial_max = sanity_check(gm_pial_max, self.gm_pial_max)
         gm_max = sanity_check(gm_max, self.gm_max)
-        csf_max = sanity_check(csf_max, self.csf_max)
+        csf_max = sanity_check(csf_max, self.csf_max, rnd=Fale)
 
         # Compile output dictionary
         white_dict = {
