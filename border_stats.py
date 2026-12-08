@@ -177,7 +177,7 @@ class BorderStatsGenerator:
         
         # Do sanity checks
         def sanity_check(val, targ, rnd=True):
-            return val if val > self.scale * targ else (
+            return val if val >= self.scale * targ else (
                 round(self.scale * targ) if rnd else self.scale * targ
             )
 
