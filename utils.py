@@ -11,8 +11,8 @@ import torch.nn as nn
 
 from itertools import permutations
 
-def parse_args():
-    parser = argparse.ArgumentParser()
+def parse_args(parser):
+    parser = argparse.ArgumentParser(parser)
     parser.add_argument('-insurf', '--insurf', required=True,
                         help='path to input surface (*h.orig or *h.white)'
     )
@@ -66,9 +66,11 @@ def parse_args():
     )
     parser.add_argument('-l_between_surf', '--l_between_surf', type=float,
                         help=''
-    )    
+    )
 
-# ---------------------------------------------------------------------------------------------------
+    return parser
+
+# --------------------------------------------------------------------------------------------------
 # Math
 def _dot(x, y, dim=-1):
     """
