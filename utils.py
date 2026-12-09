@@ -87,8 +87,8 @@ def _expand(x, unsqueeze_dims, repeats=None):
     """
     if repeats is not None:
         assert (
-            len(repeats) == len(x.shape) + len(unsqueeze_dims)
-        ) "In _expand(), len(repeats) must equal len(x.shape) + len(unsqueeze_dims)"
+            len(repeats) == len(x.shape) + len(unsqueeze_dims),
+        ), "In _expand(), len(repeats) must equal len(x.shape) + len(unsqueeze_dims)"
     for dim in unsqueeze_dims:
         x = x.unsqueeze(dim)
     return x if repeats is None else x.repeat(repeats)
