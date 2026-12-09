@@ -1,6 +1,7 @@
 import os
 import time
 import sys
+import argparse
 
 import numpy as np
 import surfa as sf
@@ -10,6 +11,61 @@ import torch.nn as nn
 
 from itertools import permutations
 
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('-insurf', '--insurf', required=True,
+                        help='path to input surface (*h.orig or *h.white)'
+    )
+    parser.add_argument('-invol', '--invol', required=True,
+                        help='path to input volume (brain.finalsurfs.mgz)'
+    )
+    parser.add_argument('-seg', '--seg', required=True,
+                        help='path to input segmentation (aseg.presurf.mgz)'
+    )
+    parser.add_argument('-lut', '--lut', default='data/ASegStatsLUT.txt'
+                        help=''
+    )
+    parser.add_argument('-wm', '--wm',
+                        help='path to input wm volume (wm.mgz)'
+    )
+    parser.add_argument('-repsurf', '--repsurf',
+                        help='path to input surface to use for between_surface_repulsion'
+    )
+    parser.add_argument('-curv', '--curv',
+                        help='path to file containing target curvature'
+    )
+    parser.add_argument('--white', action='store_true',
+                        help='Flag to place surface at WM/GM interface'
+    )
+    parser.add_argument('--pial', action='store_true',
+                        help='Flag to place surface at GM/CSF interface'
+    )
+    parser.add_argument('-lh', '--lh', action='store_true',
+                        help='Flag indicating left hemisphere'
+    )
+    parser.add_argument('-rh', '--rh', action='store_true',
+                        help='Flag indicating right hemisphere'
+    )
+    parser.add_argument('-l_curvature', '--l_curvature', type=float, default=1.0,
+                        help=''
+    )
+    parser.add_argument('-l_intensity', '--l_intensity', type=float, default=0.2,
+                        help=''
+    )
+    parser.add_argument('-l_nspring', '--l_nspring', type=float, default=0.3,
+                        help=''
+    )
+    parser.add_argument('-l_tspring', '--l_tspring', type=float, default=0.3,
+                        help=''
+    )
+    parser.add_argument('-l_within_surf', '--l_within_surf', type=float, default=5.0,
+                        help=''
+    )
+    parser.add_argument('-l_between_surf', '--l_between_surf', type=float, default=0.0,
+                        help=''
+    )    
+
+# ---------------------------------------------------------------------------------------------------
 # Math
 def _dot(x, y, dim=-1):
     """

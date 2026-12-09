@@ -16,14 +16,32 @@ from border_stats import BorderStatsGenerator
 
 # --------------------------------------------------------------------------------------------------
 
+def main():
+    # Set up arg parser
+    parser = argparse.ArgumentParser(description=description)
+    parser = _define_args(parser)
+
+    if len(sys.argv) < 2:
+        parser.print_help()
+        sys.exit(1)
+
+    # Parse commandline
+    pargs = parser.parse_args()
+
+    
+
+# --------------------------------------------------------------------------------------------------
+
 class MRISPlaceSurface:
     def __init__(
             self,
             insurf,
-            image,
+            invol,
             seg,
+            surf,       # surface (pial or white)
+            hemi,          # hemisphere (lh or rh)
             target_curv=None,
-            mesh_repulse=None,  # surfa mesh to use for repulsive force (push pial from white)
+            repsurf=None,  # surfa mesh to use for repulsive force (push pial from white)
             wm=None,            # wm.mgz, probably remove after debugging
             lut=None,           # Lookup table to determine left/right labels in seg
             device=None,        # device to store all tensor-based classes/operations
@@ -34,8 +52,6 @@ class MRISPlaceSurface:
             l_within_surf=None,   # weighting for vertex repulsion energy loss
             l_between_surf=None,   # weighting for surface repulsion energy loss
             n_grad_avgs=1,      # no. averages to start for loss smoothing (intensity only)
-            wsurf_prox_ratio=0.05,  # % of mesh bbox to include in proximity tree (for debugging)
-            bsurf_prox_ratio=0.05,  # % of mesh bbox to include in proximity tree (for debugging)
             smoothing_sigma=2.,  #
             use_ggvf=False,
             targets_fname=None,  # name of file containing target intensities (probs debug only)
@@ -54,7 +70,7 @@ class MRISPlaceSurface:
         ) if not isinstance(device, torch.device) else device
 
         self.verbose = verbose
-
+        
         self.log = log
         if self.log is not None and os.path.isfile(self.log):
             open(self.log, 'w').close()
@@ -119,7 +135,7 @@ class MRISPlaceSurface:
 
         # Repulsive force?
         if 'cost_between_surface_repulsion' in self.manual_grad_losses_dict.keys():
-            mesh_repulse = self.mesh.copy() if mesh_repulse is None else sf.load_mesh(mesh_repulse)
+            mesh_repulse = self.mesh.copy() if repsurf is None else sf.load_mesh(repsurf)
             self.repulsion_kdtree = cKDTree(mesh_repulse.vertices)
 
             self.tmesh_repulsion = TensorMesh(
@@ -142,8 +158,8 @@ class MRISPlaceSurface:
             self.smoothing_sigma = smoothing_sigma
 
             # Image for intensity loss
-            if image is None:
-                utils.fatal('[MRISPlaceSurface] error: must provide image if using intensity loss')
+            if invol is None:
+                utils.fatal('[MRISPlaceSurface] error: must provide invol if using intensity loss')
             if seg is None:
                 utils.fatal('[MRISPlaceSurface] error: must provide label map if using intensity '
                             'loss')
@@ -158,12 +174,13 @@ class MRISPlaceSurface:
             Right now this is hard coded from autodet.gw.stats.lh.dat, but will replace with 
             border_stats.py after debugging
             """
-
+            
             with torch.no_grad():
                 if targets_fname is None:
                     wm = wm if wm is None else TensorImage(sf.load_volume(wm), device=self.device)
                     self.borders_dict = BorderStatsGenerator(
-                        T1=self.timage, seg=tseg, wm=wm, lut=lut, tmesh=self.tmesh
+                        T1=self.timage, seg=tseg, wm=wm, lut=lut,
+                        tmesh=self.tmesh, device=self.device
                     ).compute_border_stats(gm_lo=30, gm_hi=110, use_modes=True, which=self.surf)
                     targets = None
                 else:
@@ -908,227 +925,6 @@ class MRISPlaceSurface:
         print(f'  closest non-neighbor: vno {dist.argmin().item()} at {dist.min().item():.3f} mm')
 
     # OPTIMIZERS -----------------------------------------------------------------------------------
-    def lbfgs_optimize(
-            self,
-            history_size=10,
-            max_iters=25,
-            max_steps=50,
-            line_search_fn=None,
-            c1=1e-4,
-            c2=0.9,
-            max_disp=0.3,
-            fallback_disp=0.1,
-    ):
-        """
-        Vertex placement with custom LBFGS optimizer
-        """
-        self.losses_dict = self.manual_grad_losses_dict | self.autograd_losses_dict
-        n_losses = len(self.losses_dict)
-            
-        # Closure function
-        def closure():
-            loss_str = '' if self.verbose else None
-            n_printed = 0
-
-            X.grad = None
-            self.tmesh._update_vert_properties(X)
-            L_total = X.new_zeros(())
-            
-            # Gradient contributions w/ autograd
-            for func, weight in self.autograd_losses_dict.items():
-                loss = eval(f'self.{func}(weight)')
-                L_total = L_total + loss
-
-                if self.verbose:
-                    if n_printed > 0:
-                        loss_str += ' + '
-                    loss_str += f'{loss.item():>.2e} ({"_".join(func.split("_")[1:])})'
-                    n_printed += 1
-
-            # Manually do the rest (probably just intensity)
-            for func, weight in self.manual_grad_losses_dict.items():
-                loss, grad = eval(f'self.{func}(weight)')
-                L_total = L_total + _ManualGradTerm.apply(X, loss.detach(), grad.detach())
-                
-                if self.verbose:
-                    if n_printed > 0:
-                        loss_str += ' + '
-                    loss_str += f'{loss.item():>.2e} ({"_".join(func.split("_")[1:])})'
-                    n_printed += 1
-
-            # Back-propagate
-            L_total.backward()
-            with torch.no_grad():
-                X.grad[self.rip_verts_flag] = 0
-
-            if self.verbose:
-                if n_losses > 1:
-                    loss_str = f'{L_total.item():>.2e} = ' + loss_str
-                if self.log is not None:
-                    with open(self.log, 'a') as log:
-                        log.write(f'{loss_str}\n')
-                else:
-                    print('Loss =', loss_str)
-
-            return L_total
-    
-        # Functions to calculate f and g
-        def eval_fg(X_eval):
-            with torch.no_grad():
-                X.copy_(X_eval)
-            X.grad = None
-            f = closure()
-            g = X.grad.detach().clone()
-            return f.detach(), g
-
-        # Cap each vertex's direction at a percentile so outliers don't set the step for everyone
-        def clip_direction(d, clip_quantile=0.95):
-            dn = d.norm(dim=-1, keepdim=True)
-            d_cap = dn[~self.rip_verts_flag].quantile(clip_quantile).clamp(min=1e-12)
-            return d * (d_cap / dn.clamp(min=d_cap))
-
-        # Initialize
-        with torch.no_grad():
-            if 'cost_between_surface_repulsion' in self.losses_dict:
-                self._compute_intersurface_proximity_tree()
-            if 'cost_within_surf_repulsion' in self.losses_dict:
-                self.tmesh._compute_proximity_tree()
-
-        X = self.tmesh.verts
-        f, g = eval_fg(X.detach().clone())
-        S, Y, rho = [], [], []
-        frozen = None
-        
-        # Do the 2 loop recursive optimizing
-        for i in range(max_steps):
-            q = g.clone()
-            alphas = []
-
-            # Calculate search direction
-            for s, y, r in reversed(list(zip(S, Y, rho))):
-                a = r * (s * q).sum()
-                q -= a * y
-                alphas.append(a)
-            if S:
-                q *= (S[-1] * Y[-1]).sum() / (Y[-1] * Y[-1]).sum()
-            for (s, y, r), a in zip(zip(S, Y, rho), reversed(alphas)):
-                q += s * (a - r * (y * q).sum())
-            d = -q
-            
-            if frozen is not None:
-                d[frozen] = 0
-            d = clip_direction(d)
-            
-            # Check if valid search direction
-            gd = (g * d).sum()
-            if gd >= 0:
-                d = -g
-                if frozen is not None:
-                    d[frozen] = 0
-                d = clip_direction(d)
-                gd = (g * d).sum()
-                S, Y, rho = [], [], []
-            
-            # Line search
-            X0 = X.detach().clone()
-            dmax = d.norm(dim=-1).max().clamp(min=1e-12).item()
-
-            dn = d.norm(dim=-1)[~self.rip_verts_flag]
-            print(f'  step {i}: |d| median {dn.median():.2e}, max {dn.max():.2e}')
-            
-            t_max = max_disp / dmax
-            t = t_max
-            #t = min(1., t_max)
-            
-            if line_search_fn == 'strong_wolfe':
-                t0, f0, g0 = 0., f, g
-                t1 = float('inf')
-
-                for _ in range(max_iters):
-                    Xt = X0 + t * d
-
-                    ft, gt = eval_fg(Xt)
-                    gtd = (gt * d).sum()
-
-                    if ft > f + c1 * t * gd or ft >= f0:
-                        t1 = t
-                    elif gtd.abs() <= -c2 * gd:
-                        break
-                    else:
-                        if gtd * (t1 - t0) >= 0:
-                            t1 = t0
-                        t0, f0, g0 = t, ft, gt
-                        if t1 == float('inf') and t >= t_max:
-                            break
-                    t = 0.5 * (t0 + t1) if t1 < float('inf') else min(2. * t, t_max)
-
-                else:
-                    """
-                    if t0 == 0:
-                        eval_fg(X0)
-                        break
-                    t, ft, gt = t0, f0, g0
-                    Xt = X0 + t * d
-                    eval_fg(Xt)
-                    """
-                    if t0 == 0:
-                        # Line search failed: reset history and take a small capped step along -g
-                        S, Y, rho = [], [], []
-                        d = -g
-                        if frozen is not None:
-                            d[frozen] = 0
-                        Xt = X0 + t * d
-                        ft, gt = eval_fg(Xt)
-                        
-                    else:
-                        t, ft, gt = t0, f0, g0
-                        Xt = X0 + t * d
-                        eval_fg(Xt)
-                        
-            else:
-                for _ in range(max_iters):
-                    Xt = X0 + t * d
-                    ft, gt = eval_fg(Xt)
-                    if ft <= f + c1 * t * gd:
-                        break
-                    t *= 0.5
-
-                else:
-                    eval_fg(X0)
-                    break
-
-            # Check for bad vert movement (intersections or in wrong tissue)
-            Xt_fix, idxs = self.remove_intersections(Xt.clone(), return_idxs=True)
-            frozen = None
-
-            if not torch.equal(Xt_fix, Xt):
-                Xt = Xt_fix
-                frozen = idxs
-                ft, gt = eval_fg(Xt)
-
-            # Update history            
-            s, y = Xt - X0, gt - g
-            sy = (s * y).sum()
-            if sy > 1e-10:
-                S.append(s); Y.append(y); rho.append(1. / sy)
-                if len(S) > history_size:
-                    S.pop(0); Y.pop(0); rho.pop(0)
-            f, g = ft, gt
-
-            if sy <= 1e-10:
-                print('  history update skipped')
-
-            # Update within-surface proximity tree
-            if i < max_steps - 1 and 'cost_within_surf_repulsion' in self.losses_dict:
-                with torch.no_grad():
-                    self.tmesh._compute_proximity_tree()
-                f, g = eval_fg(X.detach().clone())
-            
-        # Finish and exit
-        X = self.remove_intersections(X)
-        self.tmesh._update_vert_properties(X)
-        self.mesh.vertices = self.tmesh.verts.detach().cpu()
-
     def sgd_optimize(self, max_steps=100, lr=1., max_disp=0.3, momentum=0.5):
         """
         Vertex placement with SGD optimizer
@@ -1219,3 +1015,9 @@ class _ManualGradTerm(torch.autograd.Function):
     def backward(ctx, grad_output):
         (grad,) = ctx.saved_tensors
         return grad_output * grad, None, None
+
+    
+# ---------------------------------------------------------------------------------------------------
+
+if __name__ == "__main__":
+    main()
