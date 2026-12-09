@@ -31,30 +31,63 @@ def main():
     # Parse commandline
     pargs = parser.parse_args()
 
-    breakpoint()
+    if pargs.pial and pargs.white:
+        utils.fatal('error: currently unable to simultaneous fit white and pial surfaces')
+    elif not pargs.pial and not pargs.white:
+        utils.fatal('error: must specify either --white or --pial')
+    else:
+        which_surf = 'pial' if pargs.pial else 'white'
     
+    if pargs.lh and pargs.rh:
+        utils.fatal('error: must speficy either --lh or --rh (not both)')
+    elif not pargs.lh and not pargs.rh:
+        utils.fatal('error: must specify either --lh or --rh')
+    else:
+        which_hemi = 'lh' if pargs.lh else 'rh'
+
+    l_curvature = 1.0 if pargs.l_curvature is None else pargs.l_curvature
+    l_intensity = 0.2 if pargs.l_intensity is None else pargs.l_intensity
+    l_nspring = 0.3 if pargs.l_nspring is None else pargs.l_nspring
+    l_tspring = 0.3 if pargs.l_tspring is None else pargs.l_tspring
+
+    if which_surf == 'pial':
+        l_within_surf = 1.0 if pargs.l_within_surf is None else pargs.l_within_surf
+        l_between_surf = 5.0 if pargs.l_between_surf is None else pargs.l_between_surf
+        repsurf = pargs.insurf if pargs.repsurf is None else pargs.repsurf
+    else:
+        l_within_surf = 5.0 if pargs.l_within_surf is None else pargs.l_within_surf
+        l_between_surf = 0.0 if pargs.l_between_surf is None else pargs.l_between_surf
+
+    device = 'gpu' if pargs.gpu else 'cpu'
+
     # Run optimizer
     opt = MRISPlaceSurface(
         insurf=pargs.insurf,
-        image=pargs.invol,
-        mesh_repulse=pargs.repsurf,
+        invol=pargs.invol,
+        repsurf=pargs.repsurf,
         seg=pargs.seg,
         lut=pargs.lut,
-        surf='pial',
-        hemi=hemi,
-        #targets_fname=intensities_fname,
-        l_curvature=L_crv,
-        l_intensity=L_int,
-        l_nspring=L_spr,
-        l_tspring=L_spr,
-        l_within_surf=L_wsf,
-        l_between_surf=L_bsf,
+        surf=which_surf,
+        hemi=which_hemi,
+        l_curvature=l_curvature,
+        l_intensity=l_curvature,
+        l_nspring=l_nspring,
+        l_tspring=l_tspring,
+        l_within_surf=l_within_surf,
+        l_between_surf=l_between_surf,
         use_ggvf=True,
         device=device,
         verbose=True
     )
 
+    lr = 0.1
+    n_iters = 2
+    max_disp = 0.3
+    momentum = 0.5
+    opt.sgd_optimize(max_steps=n_iters, lr=lr, max_disp=max_disp, momentum=momentum)
+
     # Write result
+    opt.mesh.save(pargs.outsurf)
 
 # --------------------------------------------------------------------------------------------------
 
@@ -165,7 +198,7 @@ class MRISPlaceSurface:
             self.tmesh_repulsion = TensorMesh(
                 mesh_repulse, compute_proximity_tree=False, device=self.device
             )
-            self.bsurf_prox_ratio = bsurf_prox_ratio
+            self.bsurf_prox_ratio = 0.05
             self._compute_intersurface_proximity_tree()
 
         else:
@@ -187,7 +220,7 @@ class MRISPlaceSurface:
             if seg is None:
                 utils.fatal('[MRISPlaceSurface] error: must provide label map if using intensity '
                             'loss')
-            image = sf.load_volume(image)
+            image = sf.load_volume(invol)
             self.timage = TensorImage(image, device=self.device)
 
             # Do masking
