@@ -16,13 +16,16 @@ def parse_args():
     parser.add_argument('-insurf', '--insurf', required=True,
                         help='path to input surface (*h.orig or *h.white)'
     )
+    parser.add_argument('-outsurf', '--outsurf', required=True,
+                        help='path to output surface (*h.white or *h.pial)'
+    )
     parser.add_argument('-invol', '--invol', required=True,
                         help='path to input volume (brain.finalsurfs.mgz)'
     )
     parser.add_argument('-seg', '--seg', required=True,
                         help='path to input segmentation (aseg.presurf.mgz)'
     )
-    parser.add_argument('-lut', '--lut', default='data/ASegStatsLUT.txt'
+    parser.add_argument('-lut', '--lut', default='data/ASegStatsLUT.txt',
                         help=''
     )
     parser.add_argument('-wm', '--wm',
@@ -46,22 +49,22 @@ def parse_args():
     parser.add_argument('-rh', '--rh', action='store_true',
                         help='Flag indicating right hemisphere'
     )
-    parser.add_argument('-l_curvature', '--l_curvature', type=float, default=1.0,
+    parser.add_argument('-l_curvature', '--l_curvature', type=float,
                         help=''
     )
-    parser.add_argument('-l_intensity', '--l_intensity', type=float, default=0.2,
+    parser.add_argument('-l_intensity', '--l_intensity', type=float,
                         help=''
     )
-    parser.add_argument('-l_nspring', '--l_nspring', type=float, default=0.3,
+    parser.add_argument('-l_nspring', '--l_nspring', type=float,
                         help=''
     )
-    parser.add_argument('-l_tspring', '--l_tspring', type=float, default=0.3,
+    parser.add_argument('-l_tspring', '--l_tspring', type=float,
                         help=''
     )
-    parser.add_argument('-l_within_surf', '--l_within_surf', type=float, default=5.0,
+    parser.add_argument('-l_within_surf', '--l_within_surf', type=float,
                         help=''
     )
-    parser.add_argument('-l_between_surf', '--l_between_surf', type=float, default=0.0,
+    parser.add_argument('-l_between_surf', '--l_between_surf', type=float,
                         help=''
     )    
 

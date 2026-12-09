@@ -3,6 +3,7 @@ import numpy as np
 import surfa as sf
 import torch
 import time
+import argparse
 
 from torch.nn.utils.rnn import pad_sequence
 
@@ -18,8 +19,8 @@ from border_stats import BorderStatsGenerator
 
 def main():
     # Set up arg parser
-    parser = argparse.ArgumentParser(description=description)
-    parser = _define_args(parser)
+    parser = argparse.ArgumentParser()
+    parser = utils.parse_args(parser)
 
     if len(sys.argv) < 2:
         parser.print_help()
@@ -28,7 +29,30 @@ def main():
     # Parse commandline
     pargs = parser.parse_args()
 
+    breakpoint()
     
+    # Run optimizer
+    opt = MRISPlaceSurface(
+        insurf=pargs.insurf,
+        image=pargs.invol,
+        mesh_repulse=pargs.repsurf,
+        seg=pargs.seg,
+        lut=pargs.lut,
+        surf='pial',
+        hemi=hemi,
+        #targets_fname=intensities_fname,
+        l_curvature=L_crv,
+        l_intensity=L_int,
+        l_nspring=L_spr,
+        l_tspring=L_spr,
+        l_within_surf=L_wsf,
+        l_between_surf=L_bsf,
+        use_ggvf=True,
+        device=device,
+        verbose=True
+    )
+
+    # Write result
 
 # --------------------------------------------------------------------------------------------------
 
@@ -56,8 +80,6 @@ class MRISPlaceSurface:
             use_ggvf=False,
             targets_fname=None,  # name of file containing target intensities (probs debug only)
             borders_dict=None,  # dict containing border intensities
-            surf='white',       # surface (pial or white)
-            hemi='lh',          # hemisphere (lh or rh)
             verbose=False,      # flag to print out losses at each iteration
             log=None            # log to output text
     ):
