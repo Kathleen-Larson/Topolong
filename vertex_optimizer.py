@@ -10,6 +10,7 @@ import argparse
 from torch.nn.utils.rnn import pad_sequence
 
 from scipy.spatial import cKDTree
+from scipy.ndimage import gaussian_filter
 
 import utils
 from tensor_mesh import TensorMesh
@@ -81,6 +82,7 @@ def main():
         l_tspring=l_tspring,
         l_within_surf=l_within_surf,
         l_between_surf=l_between_surf,
+        image_sigma=(0. if pargs.image_sigma is None else pargs.image_sigma),
         use_ggvf=True,
         device=device,
         verbose=True
@@ -119,6 +121,7 @@ class MRISPlaceSurface:
             l_between_surf=None,   # weighting for surface repulsion energy loss
             n_grad_avgs=1,      # no. averages to start for loss smoothing (intensity only)
             smoothing_sigma=2.,  #
+            image_sigma=0.,
             use_ggvf=False,
             targets_fname=None,  # name of file containing target intensities (probs debug only)
             borders_dict=None,  # dict containing border intensities
@@ -176,7 +179,9 @@ class MRISPlaceSurface:
         self.hemi = hemi
         self.fix_mtl = (self.surf == 'pial')
 
-        self.mesh = sf.load_mesh(insurf)
+        # Put meshes in the surface coords of the input volume (surfs may have a different c_ras)
+        geom = sf.load_volume(invol).geom
+        self.mesh = sf.load_mesh(insurf).convert(space='surface', geometry=geom)
         
         self.tmesh = TensorMesh(
             mesh=self.mesh,
@@ -199,7 +204,10 @@ class MRISPlaceSurface:
 
         # Repulsive force?
         if 'cost_between_surface_repulsion' in self.manual_grad_losses_dict.keys():
-            mesh_repulse = self.mesh.copy() if repsurf is None else sf.load_mesh(repsurf)
+            mesh_repulse = (
+                self.mesh.copy() if repsurf is None
+                else sf.load_mesh(repsurf).convert(space='surface', geometry=geom)
+            )
             self.repulsion_kdtree = cKDTree(mesh_repulse.vertices)
 
             self.tmesh_repulsion = TensorMesh(
@@ -228,6 +236,9 @@ class MRISPlaceSurface:
                 utils.fatal('[MRISPlaceSurface] error: must provide label map if using intensity '
                             'loss')
             image = sf.load_volume(invol)
+            if image_sigma > 0:
+                image = image.new(gaussian_filter(image.data.astype(np.float32), image_sigma))
+
             self.timage = TensorImage(image, device=self.device)
 
             # Do masking

@@ -70,6 +70,9 @@ def parse_args(parser):
     parser.add_argument('-l_between_surf', '--l_between_surf', type=float,
                         help=''
     )
+    parser.add_argument('-image_sigma', '--image_sigma', type=float,
+                        help=''
+    )
     parser.add_argument('--gpu', action='store_true',
                         help='Use GPU support')
 
