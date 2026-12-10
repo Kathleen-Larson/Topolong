@@ -95,6 +95,9 @@ def parse_args(parser):
     parser.add_argument('-image_sigma', '--image_sigma', type=float,
                         help=''
     )
+    parser.add_argument('-write_curv', '--write_curv', action='store_true',
+                        help='Flag to write mean curvature for output surface (<outsurf>.H)'
+    )
     parser.add_argument('--gpu', action='store_true',
                         help='Use GPU support')
 

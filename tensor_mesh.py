@@ -252,6 +252,22 @@ class TensorMesh:
     """
     Other functions
     """
+
+    def compute_mean_curvature(self):
+        """
+        Mean curvature
+        """
+        M, valid = self.neighbor_displacements(pair_type='2hop', return_mask=True)
+        valid[:, 0] = 0
+
+        u = (M * self.vert_tangents0.unsqueeze(dim=1)).sum(dim=-1, keepdims=True)
+        v = (M * self.vert_tangents1.unsqueeze(dim=1)).sum(dim=-1, keepdims=True)
+        w = (M * self.vert_norms.unsqueeze(dim=1)).sum(dim=-1, keepdims=True)
+
+        B = utils.GLM(torch.cat([u * u, 2 * u * v, v * v], dim=-1), w)
+        curv = (B[:, 0] + B[:, 2])
+
+        return curv
     
     def compute_points_along_normals(self, N=5, stepsize=0.5, direction='both', offset=False):
         """

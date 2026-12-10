@@ -95,8 +95,12 @@ def main():
     opt.sgd_optimize(max_steps=n_iters, lr=lr, max_disp=max_disp, momentum=momentum)
 
     # Write result
-    opt.mesh.save(pargs.outsurf)
-    
+    surf_opt = opt.mesh
+    surf_opt.save(pargs.outsurf)
+
+    if pargs.write_curv:
+        curv = opt.tmesh.compute_mean_curvature()
+        sf.Volume(curv.detach().cpu()).save(f'{pargs.outsurf}.H.mgz')
     
 # --------------------------------------------------------------------------------------------------
 
@@ -785,22 +789,22 @@ class MRISPlaceSurface:
         """
         Curvature constraint
         """
-        # Transform sets of 2 hop neighbors into normal/tangent space w.r.t. center vertex
-        M, valid = self.tmesh.neighbor_displacements(pair_type='2hop', return_mask=True)
-        valid[:, 0] = 0
-        
-        u = (M * self.tmesh.vert_tangents0.unsqueeze(dim=1)).sum(dim=-1, keepdims=True)
-        v = (M * self.tmesh.vert_tangents1.unsqueeze(dim=1)).sum(dim=-1, keepdims=True)
-        w = (M * self.tmesh.vert_norms.unsqueeze(dim=1)).sum(dim=-1, keepdims=True)
-
-        # GLM
         if self.target_curvature is None:
+            # Transform sets of 2 hop neighbors into normal/tangent space w.r.t. center vertex
+            M, valid = self.tmesh.neighbor_displacements(pair_type='2hop', return_mask=True)
+            valid[:, 0] = 0
+
+            u = (M * self.tmesh.vert_tangents0.unsqueeze(dim=1)).sum(dim=-1, keepdims=True)
+            v = (M * self.tmesh.vert_tangents1.unsqueeze(dim=1)).sum(dim=-1, keepdims=True)
+            w = (M * self.tmesh.vert_norms.unsqueeze(dim=1)).sum(dim=-1, keepdims=True)
+
+            # GLM
             ones = valid.unsqueeze(dim=-1).to(u.dtype)
             B = utils.GLM(torch.cat([u * u, v * v, u, v, ones], dim=-1), w)
             eps = B[:, -1]
         else:
-            B = utils.GLM(torch.cat([u * u, 2 * u * v, v * v], dim=-1), w)
-            curv = (B[:, 0] + B[:, 2])
+            # Residuals w.r.t. target curvature
+            curv = self.tmesh.compute_mean_curvature()
             eps = self.target_curvature - curv
 
         # Exclude ripped center verts
@@ -1076,6 +1080,7 @@ class MRISPlaceSurface:
                 print(f'  median disp {v.norm(dim=-1)[~self.rip_verts_flag].median():.3f} mm')
             
         # Update input surfa mesh
+        self.tmesh._update_vert_properties(X)
         self.mesh.vertices = self.tmesh.verts.detach().cpu()
 
 
