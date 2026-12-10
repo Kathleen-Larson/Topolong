@@ -4,6 +4,8 @@ import surfa as sf
 import torch
 import copy
 
+import pandas as pd
+
 import utils
 from tensor_image import TensorImage
 
@@ -214,3 +216,17 @@ class BorderStatsGenerator:
             return white_dict, pial_dict
         
 # with wm.mgz: white_mean = 96.7222 +/- 9.36334, gray_mean = 65.4349 +/- 12.1059
+
+
+def parse_gwstats(fname, surf):
+    df = pd.read_csv(fname, header=None, sep='\s+', index_col=0)
+
+    borders_dict = {
+        'border_hi': df.loc[f'{surf}_border_hi', 1].item(),
+        'border_lo': df.loc[f'{surf}_border_low', 1].item(),
+        'outside_hi': df.loc[f'{surf}_outside_hi', 1].item(),
+        'outside_lo': df.loc[f'{surf}_outside_low', 1].item(),
+        'inside_hi': df.loc[f'{surf}_inside_hi', 1].item()
+    }
+    return borders_dict
+    
