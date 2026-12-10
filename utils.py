@@ -81,13 +81,13 @@ def parse_args(parser):
     parser.add_argument('-lr', '--lr', type=float,
                         help='Learning rate'
     )
-    parser.add_argument('-max_dist', '--max_dist', type=float,
+    parser.add_argument('-max_disp', '--max_disp', type=float,
                         help=''
     )
     parser.add_argument('-momentum', '--momentum', type=float,
                         help=''
     )
-    parser.add_argument('-n_iters', '--n_iters', type=float,
+    parser.add_argument('-n_iters', '--n_iters', type=int,
                         help='Number of iterations for optimization'
     )
 
