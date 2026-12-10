@@ -37,6 +37,9 @@ def parse_args(parser):
     parser.add_argument('-curv', '--curv',
                         help='path to file containing target curvature'
     )
+    parser.add_argument('-gwstats', '--gwstats',
+                        help=''
+    )
     parser.add_argument('--white', action='store_true',
                         help='Flag to place surface at WM/GM interface'
     )

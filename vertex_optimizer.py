@@ -14,7 +14,7 @@ from scipy.spatial import cKDTree
 import utils
 from tensor_mesh import TensorMesh
 from tensor_image import TensorImage, GGVF
-from border_stats import BorderStatsGenerator
+from border_stats import BorderStatsGenerator, parse_gwstats
 
 
 # --------------------------------------------------------------------------------------------------
@@ -31,6 +31,8 @@ def main():
     # Parse commandline
     pargs = parser.parse_args()
 
+    device = 'gpu' if pargs.gpu else 'cpu'
+    
     if pargs.pial and pargs.white:
         utils.fatal('error: currently unable to simultaneous fit white and pial surfaces')
     elif not pargs.pial and not pargs.white:
@@ -45,6 +47,7 @@ def main():
     else:
         which_hemi = 'lh' if pargs.lh else 'rh'
 
+    # Get cost weights 
     l_curvature = 1.0 if pargs.l_curvature is None else pargs.l_curvature
     l_intensity = 0.2 if pargs.l_intensity is None else pargs.l_intensity
     l_nspring = 0.3 if pargs.l_nspring is None else pargs.l_nspring
@@ -57,20 +60,23 @@ def main():
     else:
         l_within_surf = 5.0 if pargs.l_within_surf is None else pargs.l_within_surf
         l_between_surf = 0.0 if pargs.l_between_surf is None else pargs.l_between_surf
+        repsurf = None
 
-    device = 'gpu' if pargs.gpu else 'cpu'
+    borders_dict = None if pargs.gwstats is None else parse_gwstats(pargs.gwstats, surf=which_surf)
 
     # Run optimizer
     opt = MRISPlaceSurface(
         insurf=pargs.insurf,
         invol=pargs.invol,
-        repsurf=pargs.repsurf,
+        repsurf=repsurf,
         seg=pargs.seg,
         lut=pargs.lut,
         surf=which_surf,
         hemi=which_hemi,
+        borders_dict=borders_dict,
+        target_curv=pargs.curv,
         l_curvature=l_curvature,
-        l_intensity=l_curvature,
+        l_intensity=l_intensity,
         l_nspring=l_nspring,
         l_tspring=l_tspring,
         l_within_surf=l_within_surf,
@@ -81,14 +87,15 @@ def main():
     )
 
     lr = 0.1
-    n_iters = 2
+    n_iters = 10
     max_disp = 0.3
     momentum = 0.5
     opt.sgd_optimize(max_steps=n_iters, lr=lr, max_disp=max_disp, momentum=momentum)
 
     # Write result
     opt.mesh.save(pargs.outsurf)
-
+    
+    
 # --------------------------------------------------------------------------------------------------
 
 class MRISPlaceSurface:
@@ -233,13 +240,18 @@ class MRISPlaceSurface:
             """
             
             with torch.no_grad():
-                if targets_fname is None:
+                if borders_dict is not None:
+                    self.borders_dict = borders_dict
+                    targets = None
+                    
+                elif targets_fname is None:
                     wm = wm if wm is None else TensorImage(sf.load_volume(wm), device=self.device)
                     self.borders_dict = BorderStatsGenerator(
                         T1=self.timage, seg=tseg, wm=wm, lut=lut,
                         tmesh=self.tmesh, device=self.device
                     ).compute_border_stats(gm_lo=30, gm_hi=110, use_modes=True, which=self.surf)
                     targets = None
+
                 else:
                     targets = torch.tensor(
                         np.loadtxt(targets_fname), dtype=self.timage.data.dtype, device=self.device
@@ -1074,7 +1086,7 @@ class _ManualGradTerm(torch.autograd.Function):
         return grad_output * grad, None, None
 
     
-# ---------------------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------------------------------
 
 if __name__ == "__main__":
     main()
