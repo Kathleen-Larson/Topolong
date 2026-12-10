@@ -10,11 +10,11 @@ surf='pial'
 hemi='lh'
 
 if [[ "$surf" == "pial" ]] ; then
-    insurf=$WDIR/$hemi.white
+    insurf=$WDIR/$hemi.white.base
     repulse_str="--repsurf ${insurf}"
     lr=1.0
 else
-    insurf=$WDIR/$hemi.orig
+    insurf=$WDIR/$hemi.orig.base
     repulse_str=""
     lr=0.1
 fi
@@ -33,5 +33,5 @@ python vertex_optimizer.py \
        --curv $curv \
        $repulse_str \
        --lr $lr \
-       --n_iters 50 \
-       --$surf --$hemi
+       --n_iters 100 \
+       --$surf --$hemi --gpu
