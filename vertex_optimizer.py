@@ -64,7 +64,7 @@ def main():
         repsurf = None
 
     borders_dict = None if pargs.gwstats is None else parse_gwstats(pargs.gwstats, surf=which_surf)
-
+    
     # Run optimizer
     opt = MRISPlaceSurface(
         insurf=pargs.insurf,
@@ -88,10 +88,10 @@ def main():
         verbose=True
     )
 
-    lr = 0.1
-    n_iters = 10
-    max_disp = 0.3
-    momentum = 0.5
+    lr = 1.0 if pargs.lr is None else pargs.lr
+    n_iters = 10 if pargs.n_iters is None else pargs.n_iters
+    max_disp = 0.3 if pargs.max_disp is None else pargs.max_disp
+    momentum = 0.5 if pargs.momentum is None else pargs.momentum
     opt.sgd_optimize(max_steps=n_iters, lr=lr, max_disp=max_disp, momentum=momentum)
 
     # Write result

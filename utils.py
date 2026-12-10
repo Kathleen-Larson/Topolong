@@ -13,6 +13,8 @@ from itertools import permutations
 
 def parse_args(parser):
     parser = argparse.ArgumentParser(parser)
+    
+    # Data inputs
     parser.add_argument('-insurf', '--insurf', required=True,
                         help='path to input surface (*h.orig or *h.white)'
     )
@@ -40,6 +42,8 @@ def parse_args(parser):
     parser.add_argument('-gwstats', '--gwstats',
                         help=''
     )
+
+    # Flags to specify target surface/hemisphere
     parser.add_argument('--white', action='store_true',
                         help='Flag to place surface at WM/GM interface'
     )
@@ -52,6 +56,8 @@ def parse_args(parser):
     parser.add_argument('-rh', '--rh', action='store_true',
                         help='Flag indicating right hemisphere'
     )
+
+    # Weights for cost functions
     parser.add_argument('-l_curvature', '--l_curvature', type=float,
                         help=''
     )
@@ -70,6 +76,22 @@ def parse_args(parser):
     parser.add_argument('-l_between_surf', '--l_between_surf', type=float,
                         help=''
     )
+
+    # Optimizer parameters
+    parser.add_argument('-lr', '--lr', type=float,
+                        help='Learning rate'
+    )
+    parser.add_argument('-max_dist', '--max_dist', type=float,
+                        help=''
+    )
+    parser.add_argument('-momentum', '--momentum', type=float,
+                        help=''
+    )
+    parser.add_argument('-n_iters', '--n_iters', type=float,
+                        help='Number of iterations for optimization'
+    )
+
+    # Misc. params
     parser.add_argument('-image_sigma', '--image_sigma', type=float,
                         help=''
     )
