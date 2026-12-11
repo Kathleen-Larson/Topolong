@@ -903,7 +903,7 @@ class MRISPlaceSurface:
         Within surface repulsion energy cost (between verts of a single surface)
         """
         # Q: how to calculate bin ???
-        min_dist = 1.0 #* 10 (uncomment for phantoms)
+        min_dist = 2.0 #* 10 (uncomment for phantoms)
         repulse_k = 1.
         repulse_e = 0.25
 
