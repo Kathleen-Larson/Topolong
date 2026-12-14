@@ -57,7 +57,11 @@ def main():
     if which_surf == 'pial':
         l_within_surf = 1.0 if pargs.l_within_surf is None else pargs.l_within_surf
         l_between_surf = 5.0 if pargs.l_between_surf is None else pargs.l_between_surf
-        repsurf = pargs.insurf if pargs.repsurf is None else pargs.repsurf
+        repsurf = (
+            pargs.insurf if pargs.repsurf is None
+            else pargs.repsurf if l_between_surf > 0
+            else None
+        )
     else:
         l_within_surf = 5.0 if pargs.l_within_surf is None else pargs.l_within_surf
         l_between_surf = 0.0 if pargs.l_between_surf is None else pargs.l_between_surf
@@ -273,7 +277,7 @@ class MRISPlaceSurface:
                     )
 
                 if use_ggvf:
-                    self.ggvf = GGVF(image, device=device)
+                    self.ggvf = GGVF(image, device=self.device)
                     self._calculate_target_intensities_ggvf(n_avg_iters=5, targets=targets)
                 else:
                     self._calculate_target_intensities_FS(n_avg_iters=5)
@@ -943,10 +947,16 @@ class MRISPlaceSurface:
         spring_N = ((N * disps).sum(dim=-1) ** 2).sum(dim=-1)
 
         # Tangential component
+        """
         e0 = self.tmesh.vert_tangents0.unsqueeze(dim=1)
         e1 = self.tmesh.vert_tangents1.unsqueeze(dim=1)
         spring_T = (((e0 * disps).sum(dim=-1) ** 2) + ((e1 * disps).sum(dim=-1) ** 2)).sum(dim=-1)
-        
+        """
+        n_nbrs = valid[:, 1:].sum(dim=1, keepdim=True).clamp(min=1)
+        s = disps.sum(dim=1) / n_nbrs
+        s_t = s - (s * self.tmesh.vert_norms).sum(dim=-1, keepdim=True) * self.tmesh.vert_norms
+        spring_T = (s_t ** 2).sum(dim=-1)
+
         # Combine
         n_valid = (~self.rip_verts_flag).sum()
 
