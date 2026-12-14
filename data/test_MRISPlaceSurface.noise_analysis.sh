@@ -26,10 +26,9 @@ for tp in ${tps[@]} ; do
 	       --seg $seg \
 	       --gwstats $gwstats \
 	       --l_between_surf 0 \
-	       --lr $lr \
+	       --lr 0.1 \
 	       --n_iters 100 \
 	       --image_sigma 0.5 \
-	       --write_curv \
 	       --$s --lh --write_curv --gpu
     done
 done
